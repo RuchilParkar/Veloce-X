@@ -37,6 +37,7 @@ import {
   isIosSafariBrowser,
   toggleFullscreenSafe,
 } from '../../utils/device';
+import { probeBrowserGpuInfo } from '../../utils/gpuInfo';
 import {
   Button,
   GlassCard,
@@ -154,6 +155,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [timingTestResult, setTimingTestResult] = useState<TimingSelfTestResult | null>(null);
   const [weatherTestResult, setWeatherTestResult] = useState<WeatherSelfTestReport | null>(null);
+  const gpuInfo = probeBrowserGpuInfo();
 
   const activeControls =
     controlTab === 'controller'
@@ -287,6 +289,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
 
                 {/* Spatial Theme & Reduce Transparency */}
+                <GlassCard className="p-4 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-[var(--sp-ink-muted)]">
+                    Active WebGL GPU:{' '}
+                    <span className="font-semibold text-[var(--sp-ink)]">
+                      {gpuInfo.rendererName}
+                    </span>
+                  </div>
+                  <Pill tone={gpuInfo.isIntegratedOrSoftware ? 'amber' : 'emerald'}>
+                    {gpuInfo.isIntegratedOrSoftware ? 'Integrated / Software GPU' : 'Dedicated / Hardware GPU'}
+                  </Pill>
+                  {gpuInfo.isIntegratedOrSoftware && (
+                    <p className="w-full text-xs text-amber-200/90 mt-1">
+                      To use your dedicated GPU, open Windows Settings → System → Display → Graphics, select your browser, and set GPU preference to <strong>High performance</strong>.
+                    </p>
+                  )}
+                </GlassCard>
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <GlassCard className="p-4 space-y-3">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[var(--sp-ink)]">

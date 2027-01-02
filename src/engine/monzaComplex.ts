@@ -74,13 +74,10 @@ export function createBucketSeatGeometry(): THREE.BufferGeometry {
   pan.translate(0, 0.22, 0.04);
   const back = new THREE.BoxGeometry(0.44, 0.44, 0.08);
   back.translate(0, 0.44, -0.17);
-  const base = new THREE.BoxGeometry(0.14, 0.2, 0.14);
-  base.translate(0, 0.1, 0);
 
-  const parts = [pan, back, base].map((g) => (g.index ? g.toNonIndexed() : g));
+  const parts = [pan, back].map((g) => (g.index ? g.toNonIndexed() : g));
   pan.dispose();
   back.dispose();
-  base.dispose();
 
   let vertTotal = 0;
   parts.forEach((p) => {
@@ -109,28 +106,18 @@ export function createBucketSeatGeometry(): THREE.BufferGeometry {
  * 0 = trousers/legs, 1 = torso/shirt, 2 = head/skin, 3 = upper/raising cheering arms
  */
 export function createArticulatedSpectatorGeometry(): THREE.BufferGeometry {
-  const legs = new THREE.BoxGeometry(0.36, 0.48, 0.24);
-  legs.translate(0, 0.24, 0);
+  const torso = new THREE.BoxGeometry(0.44, 0.72, 0.26);
+  torso.translate(0, 0.62, 0);
 
-  const torso = new THREE.BoxGeometry(0.46, 0.54, 0.28);
-  torso.translate(0, 0.75, 0);
-
-  const armL = new THREE.BoxGeometry(0.14, 0.48, 0.14);
-  armL.rotateZ(0.28);
-  armL.translate(-0.31, 0.86, 0.04);
-
-  const armR = new THREE.BoxGeometry(0.14, 0.48, 0.14);
-  armR.rotateZ(-0.28);
-  armR.translate(0.31, 0.86, 0.04);
+  const arms = new THREE.BoxGeometry(0.76, 0.24, 0.16);
+  arms.translate(0, 0.88, 0.04);
 
   const head = new THREE.BoxGeometry(0.24, 0.26, 0.24);
-  head.translate(0, 1.18, 0);
+  head.translate(0, 1.15, 0);
 
   const rawParts: Array<{ geo: THREE.BufferGeometry; partType: number }> = [
-    { geo: legs, partType: 0 },
     { geo: torso, partType: 1 },
-    { geo: armL, partType: 3 },
-    { geo: armR, partType: 3 },
+    { geo: arms, partType: 3 },
     { geo: head, partType: 2 },
   ];
 

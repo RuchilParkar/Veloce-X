@@ -179,6 +179,7 @@ function upgradeTextureInWorker(
   if (!worker) return;
   const id = ++workerJobSeq;
   pendingWorkerJobs.set(id, (bitmap) => {
+    tex.dispose();
     tex.image = bitmap;
     tex.needsUpdate = true;
   });

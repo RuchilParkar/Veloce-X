@@ -54,9 +54,11 @@ export class SpatialInstancedCuller {
       const dy = c.center.y - camPos.y;
       const dz = c.center.z - camPos.z;
       const distSq = dx * dx + dy * dy + dz * dz;
+      const surfDist = Math.max(0, Math.sqrt(distSq) - c.radius);
+      const surfDistSq = surfDist * surfDist;
       const effMaxSq = Math.min(c.maxDistSq, fogSq);
 
-      if (distSq > effMaxSq) {
+      if (surfDistSq > effMaxSq) {
         if (c.lod0) c.lod0.visible = false;
         if (c.lod1) c.lod1.visible = false;
         if (c.lod2) c.lod2.visible = false;
@@ -79,8 +81,8 @@ export class SpatialInstancedCuller {
       if (c.single) {
         c.single.visible = true;
       } else {
-        const useLod0 = distSq <= c.lod0DistSq;
-        const useLod1 = !useLod0 && distSq <= c.lod1DistSq;
+        const useLod0 = surfDistSq <= c.lod0DistSq;
+        const useLod1 = !useLod0 && surfDistSq <= c.lod1DistSq;
         const useLod2 = !useLod0 && !useLod1;
         if (c.lod0) c.lod0.visible = useLod0;
         if (c.lod1) c.lod1.visible = useLod1;
@@ -361,7 +363,8 @@ export function buildInstancedBuildings(
     const center = new THREE.Vector3((bMinX + bMaxX) * 0.5, list[0].y + maxH * 0.4, (bMinZ + bMaxZ) * 0.5);
     const radius = Math.hypot((bMaxX - bMinX) * 0.5, (bMaxZ - bMinZ) * 0.5) + 45;
     inst.boundingSphere = new THREE.Sphere(center, radius);
-    inst.castShadow = true;
+    // Only cast shadows from near-track / prominent building chunks to keep shadow casters < 60
+    inst.castShadow = maxH >= 10 && chunkCount < 10;
     inst.receiveShadow = true;
     parent.add(inst);
     disposables.push({ geometry: geo, material: mat });
@@ -371,7 +374,7 @@ export function buildInstancedBuildings(
       single: inst,
       lod0DistSq: 0,
       lod1DistSq: 0,
-      maxDistSq: (980 + radius) * (980 + radius),
+      maxDistSq: 860 * 860,
     });
     chunkCount++;
   });
@@ -587,7 +590,7 @@ export function buildInstancedTrees(
     lod0.boundingSphere = new THREE.Sphere(center, radius);
     lod1.boundingSphere = lod0.boundingSphere;
     lod2.boundingSphere = lod0.boundingSphere;
-    lod0.castShadow = true;
+    lod0.castShadow = false;
     lod1.castShadow = false;
     lod2.castShadow = false;
     lod1.visible = false;
@@ -600,9 +603,9 @@ export function buildInstancedTrees(
       lod0,
       lod1,
       lod2,
-      lod0DistSq: (175 + radius) * (175 + radius),
-      lod1DistSq: (380 + radius) * (380 + radius),
-      maxDistSq: (900 + radius) * (900 + radius),
+      lod0DistSq: 95 * 95,
+      lod1DistSq: 230 * 230,
+      maxDistSq: 780 * 780,
     });
   });
 

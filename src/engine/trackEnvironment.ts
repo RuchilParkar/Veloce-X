@@ -908,23 +908,49 @@ export function buildTrackEnvironment(params: {
     }
   });
 
-  // Pooled Single-Draw-Call Molded Bucket Seats across all Monza stands
+  // Pooled Molded Bucket Seats across Monza stands (3 spatial clusters for frustum & distance culling)
   if (seatEntries.length > 0) {
     const seatGeo = createBucketSeatGeometry();
     const seatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.08 });
     materialCount++;
-    const seatsInst = new THREE.InstancedMesh(seatGeo, seatMat, seatEntries.length);
+    const seatBuckets: typeof seatEntries[] = [[], [], []];
     seatEntries.forEach((se, idx) => {
-      dummy.position.copy(se.pos);
-      dummy.rotation.set(0, se.yaw, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      seatsInst.setMatrixAt(idx, dummy.matrix);
-      seatsInst.setColorAt(idx, colorObj.setHex(se.colorHex));
+      seatBuckets[idx % 3].push(se);
     });
-    seatsInst.instanceMatrix.needsUpdate = true;
-    if (seatsInst.instanceColor) seatsInst.instanceColor.needsUpdate = true;
-    group.add(seatsInst);
+    // Group spatially by X+Z angle or simple 3-way split by index (seatEntries are ordered along stands)
+    const span = Math.max(1, Math.ceil(seatEntries.length / 3));
+    seatBuckets[0] = seatEntries.slice(0, span);
+    seatBuckets[1] = seatEntries.slice(span, span * 2);
+    seatBuckets[2] = seatEntries.slice(span * 2);
+    seatBuckets.forEach((bucket) => {
+      if (bucket.length === 0) return;
+      const seatsInst = new THREE.InstancedMesh(seatGeo, seatMat, bucket.length);
+      let minSx = Infinity, maxSx = -Infinity, minSz = Infinity, maxSz = -Infinity;
+      bucket.forEach((se, idx) => {
+        if (se.pos.x < minSx) minSx = se.pos.x; if (se.pos.x > maxSx) maxSx = se.pos.x;
+        if (se.pos.z < minSz) minSz = se.pos.z; if (se.pos.z > maxSz) maxSz = se.pos.z;
+        dummy.position.copy(se.pos);
+        dummy.rotation.set(0, se.yaw, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        seatsInst.setMatrixAt(idx, dummy.matrix);
+        seatsInst.setColorAt(idx, colorObj.setHex(se.colorHex));
+      });
+      seatsInst.instanceMatrix.needsUpdate = true;
+      if (seatsInst.instanceColor) seatsInst.instanceColor.needsUpdate = true;
+      const sCenter = new THREE.Vector3((minSx + maxSx) * 0.5, groundY + 4, (minSz + maxSz) * 0.5);
+      const sRadius = Math.hypot((maxSx - minSx) * 0.5, (maxSz - minSz) * 0.5) + 30;
+      seatsInst.boundingSphere = new THREE.Sphere(sCenter, sRadius);
+      group.add(seatsInst);
+      culler.addChunk({
+        center: sCenter,
+        radius: sRadius,
+        single: seatsInst,
+        lod0DistSq: 0,
+        lod1DistSq: 0,
+        maxDistSq: 280 * 280,
+      });
+    });
   }
 
   // Monza Stadium Floodlight Masts (24 tall 15.8 m steel lighting towers around main straight & all key corners)
@@ -1291,11 +1317,18 @@ export function buildTrackEnvironment(params: {
       g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seedAttr, 2));
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      inst.boundingSphere = new THREE.Sphere(
-        new THREE.Vector3((minCx + maxCx) * 0.5, groundY + 6, (minCz + maxCz) * 0.5),
-        Math.hypot((maxCx - minCx) * 0.5, (maxCz - minCz) * 0.5) + 35
-      );
+      const spCenter = new THREE.Vector3((minCx + maxCx) * 0.5, groundY + 6, (minCz + maxCz) * 0.5);
+      const spRadius = Math.hypot((maxCx - minCx) * 0.5, (maxCz - minCz) * 0.5) + 35;
+      inst.boundingSphere = new THREE.Sphere(spCenter, spRadius);
       group.add(inst);
+      culler.addChunk({
+        center: spCenter,
+        radius: spRadius,
+        single: inst,
+        lod0DistSq: 0,
+        lod1DistSq: 0,
+        maxDistSq: 300 * 300,
+      });
     });
     baseSpecGeo.dispose();
   }

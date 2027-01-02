@@ -2,6 +2,19 @@ import * as THREE from 'three';
 import { GraphicsQuality } from '../types/game';
 import { TrackSurfaceType } from './carPhysics';
 
+export type ParticleKind =
+  | 'tyre-smoke'
+  | 'dust'
+  | 'gravel-spray'
+  | 'rain-splash'
+  | 'water-spray'
+  | 'brake-dust'
+  | 'brake-spark'
+  | 'exhaust-shimmer'
+  | 'kerb-spark'
+  | 'grass-dirt'
+  | 'confetti';
+
 let cachedSmokeAtlas: THREE.Texture | null = null;
 
 function getSoftSmokeAtlasTexture(): THREE.Texture {
@@ -21,7 +34,6 @@ function getSoftSmokeAtlasTexture(): THREE.Texture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, size, size);
-    // 2x2 quad-cell cloud variations built from overlapping feathered puffs
     for (let cy = 0; cy < 2; cy++) {
       for (let cx = 0; cx < 2; cx++) {
         const ox = cx * half + half * 0.5;
@@ -55,6 +67,8 @@ function getSoftSmokeAtlasTexture(): THREE.Texture {
 
 export interface SoftSmokeSystem {
   mesh: THREE.Points;
+  poolSize: number;
+  getActiveCount: () => number;
   emitTyreParticle: (params: {
     wx: number;
     wy: number;
@@ -65,6 +79,18 @@ export interface SoftSmokeSystem {
     surface: TrackSurfaceType;
     isWet: boolean;
     intensity: number;
+  }) => void;
+  emitParticle: (params: {
+    kind: ParticleKind;
+    wx: number;
+    wy: number;
+    wz: number;
+    vx?: number;
+    vy?: number;
+    vz?: number;
+    size?: number;
+    life?: number;
+    intensity?: number;
   }) => void;
   emitCrashBurst: (params: {
     wx: number;
@@ -79,15 +105,17 @@ export interface SoftSmokeSystem {
 }
 
 /**
- * Pooled billboard soft-particle tyre smoke, dust, and spray emitter.
- * Budgets: High=400, Medium=200, Low=80, zero per-frame allocations.
+ * Pooled GPU billboard particle system with soft depth fade, scene lighting,
+ * and HDR emissive sparks/glow for UnrealBloom.
+ * Caps: Low=300, Medium=1500, High=5000, Ultra=12000. Zero per-frame allocations.
  */
 export function createSoftSmokeSystem(
   scene: THREE.Scene,
   quality: GraphicsQuality,
   sceneTintHex: number
 ): SoftSmokeSystem {
-  const poolSize = quality === 'High' || quality === 'Ultra' ? 400 : quality === 'Medium' ? 200 : 80;
+  const poolSize =
+    quality === 'Ultra' ? 12000 : quality === 'High' ? 5000 : quality === 'Medium' ? 1500 : 300;
 
   const positions = new Float32Array(poolSize * 3);
   const colors = new Float32Array(poolSize * 3);
@@ -95,6 +123,7 @@ export function createSoftSmokeSystem(
   const alphas = new Float32Array(poolSize);
   const angles = new Float32Array(poolSize);
   const cells = new Float32Array(poolSize);
+  const emissives = new Float32Array(poolSize);
 
   const velX = new Float32Array(poolSize);
   const velY = new Float32Array(poolSize);
@@ -105,6 +134,8 @@ export function createSoftSmokeSystem(
   const baseSize = new Float32Array(poolSize);
   const peakAlpha = new Float32Array(poolSize);
   const seed = new Float32Array(poolSize);
+  const growthRate = new Float32Array(poolSize);
+  const gravityScale = new Float32Array(poolSize);
 
   for (let i = 0; i < poolSize; i++) {
     positions[i * 3 + 1] = -9999;
@@ -119,6 +150,7 @@ export function createSoftSmokeSystem(
   const alphaAttr = new THREE.BufferAttribute(alphas, 1);
   const angleAttr = new THREE.BufferAttribute(angles, 1);
   const cellAttr = new THREE.BufferAttribute(cells, 1);
+  const emissiveAttr = new THREE.BufferAttribute(emissives, 1);
 
   geo.setAttribute('position', posAttr);
   geo.setAttribute('color', colAttr);
@@ -126,6 +158,7 @@ export function createSoftSmokeSystem(
   geo.setAttribute('aAlpha', alphaAttr);
   geo.setAttribute('aAngle', angleAttr);
   geo.setAttribute('aCell', cellAttr);
+  geo.setAttribute('aEmissive', emissiveAttr);
 
   const tintColor = new THREE.Color(sceneTintHex);
   const sunDirVS = new THREE.Vector3(0.4, 0.75, 0.5).normalize();
@@ -143,17 +176,20 @@ export function createSoftSmokeSystem(
       attribute float aAlpha;
       attribute float aAngle;
       attribute float aCell;
+      attribute float aEmissive;
       attribute vec3 color;
       uniform float uPixelRatio;
       varying float vAlpha;
       varying float vAngle;
       varying float vCell;
       varying float vViewDepth;
+      varying float vEmissive;
       varying vec3 vColor;
       void main() {
         vAlpha = aAlpha;
         vAngle = aAngle;
         vCell = aCell;
+        vEmissive = aEmissive;
         vColor = color;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         vViewDepth = -mvPos.z;
@@ -170,6 +206,7 @@ export function createSoftSmokeSystem(
       varying float vAngle;
       varying float vCell;
       varying float vViewDepth;
+      varying float vEmissive;
       varying vec3 vColor;
       void main() {
         if (vAlpha <= 0.002) discard;
@@ -184,15 +221,16 @@ export function createSoftSmokeSystem(
         float cy = floor(vCell * 0.5);
         vec2 atlasUv = (rot * 0.48 + 0.01) + vec2(cx * 0.5, cy * 0.5);
         vec4 tex = texture2D(uMap, atlasUv);
-        // Near-camera & far-distance depth fading + soft radial feathering (zero hard clipping)
         float nearFade = smoothstep(1.2, 4.5, vViewDepth);
-        float farFade = 1.0 - smoothstep(105.0, 210.0, vViewDepth);
-        float radialSoft = smoothstep(0.5, 0.2, length(centered));
-        float a = tex.a * vAlpha * radialSoft * nearFade * farFade;
+        float farFade = 1.0 - smoothstep(125.0, 240.0, vViewDepth);
+        float radialSoft = smoothstep(0.5, 0.16, length(centered));
+        float a = (vEmissive > 0.5 ? radialSoft : tex.a * radialSoft) * vAlpha * nearFade * farFade;
         if (a <= 0.002) discard;
 
         vec3 lit = vColor;
-        if (uLitSprites > 0.5) {
+        if (vEmissive > 0.5) {
+          lit = vColor * (1.0 + vEmissive);
+        } else if (uLitSprites > 0.5) {
           vec3 billN = normalize(vec3(centered.x * 2.0, -centered.y * 2.0, sqrt(max(0.02, 1.0 - r2))));
           float ndotl = dot(billN, normalize(uSunDirVS)) * 0.5 + 0.5;
           vec3 shade = mix(vec3(0.56, 0.60, 0.68), uTint * 1.18, smoothstep(0.15, 0.9, ndotl));
@@ -215,6 +253,100 @@ export function createSoftSmokeSystem(
 
   let cursor = 0;
 
+  const allocSlot = (): number => {
+    const i = cursor;
+    cursor = (cursor + 1) % poolSize;
+    return i;
+  };
+
+  const emitParticle: SoftSmokeSystem['emitParticle'] = ({
+    kind,
+    wx,
+    wy,
+    wz,
+    vx = 0,
+    vy = 1.2,
+    vz = 0,
+    size = 0.35,
+    life = 0.75,
+    intensity = 0.8,
+  }) => {
+    const i = allocSlot();
+    const i3 = i * 3;
+    positions[i3] = wx;
+    positions[i3 + 1] = wy;
+    positions[i3 + 2] = wz;
+    velX[i] = vx;
+    velY[i] = vy;
+    velZ[i] = vz;
+    age[i] = 0;
+    maxLife[i] = life;
+    angles[i] = (i * 1.37) % (Math.PI * 2);
+    angVel[i] = (i % 2 === 0 ? 1 : -1) * 0.7;
+    cells[i] = i % 4;
+    seed[i] = (i * 0.91) % 6.28;
+    baseSize[i] = size;
+    sizes[i] = size;
+    peakAlpha[i] = Math.min(0.85, intensity);
+    alphas[i] = 0.08;
+    emissives[i] = 0;
+    growthRate[i] = 2.4;
+    gravityScale[i] = -0.35;
+
+    if (kind === 'brake-spark' || kind === 'kerb-spark') {
+      emissives[i] = 2.6;
+      growthRate[i] = -0.5;
+      gravityScale[i] = 14.0;
+      colors[i3] = 1.0;
+      colors[i3 + 1] = kind === 'brake-spark' ? 0.45 : 0.72;
+      colors[i3 + 2] = 0.12;
+    } else if (kind === 'water-spray' || kind === 'rain-splash') {
+      growthRate[i] = kind === 'water-spray' ? 3.2 : 1.4;
+      gravityScale[i] = kind === 'rain-splash' ? 4.5 : 1.8;
+      colors[i3] = 0.82;
+      colors[i3 + 1] = 0.88;
+      colors[i3 + 2] = 0.96;
+    } else if (kind === 'gravel-spray' || kind === 'grass-dirt' || kind === 'dust') {
+      growthRate[i] = 1.2;
+      gravityScale[i] = 9.8;
+      if (kind === 'grass-dirt') {
+        colors[i3] = 0.34;
+        colors[i3 + 1] = 0.44;
+        colors[i3 + 2] = 0.24;
+      } else {
+        colors[i3] = 0.64;
+        colors[i3 + 1] = 0.54;
+        colors[i3 + 2] = 0.39;
+      }
+    } else if (kind === 'exhaust-shimmer') {
+      growthRate[i] = 1.8;
+      gravityScale[i] = -0.8;
+      colors[i3] = 0.75;
+      colors[i3 + 1] = 0.8;
+      colors[i3 + 2] = 0.88;
+    } else if (kind === 'confetti') {
+      growthRate[i] = 0.1;
+      gravityScale[i] = 2.2;
+      emissives[i] = 0.35;
+      const palette = [
+        [0.95, 0.2, 0.2],
+        [0.2, 0.8, 0.95],
+        [0.98, 0.82, 0.18],
+        [0.25, 0.9, 0.45],
+      ];
+      const c = palette[i % palette.length];
+      colors[i3] = c[0];
+      colors[i3 + 1] = c[1];
+      colors[i3 + 2] = c[2];
+    } else {
+      // tyre-smoke / brake-dust
+      const s = kind === 'brake-dust' ? 0.26 : 0.8;
+      colors[i3] = s;
+      colors[i3 + 1] = s;
+      colors[i3 + 2] = s + 0.02;
+    }
+  };
+
   const emitTyreParticle: SoftSmokeSystem['emitTyreParticle'] = ({
     wx,
     wy,
@@ -226,57 +358,29 @@ export function createSoftSmokeSystem(
     isWet,
     intensity,
   }) => {
-    const i = cursor;
-    cursor = (cursor + 1) % poolSize;
-
-    const i3 = i * 3;
-    const jx = ((cursor * 17) % 11) * 0.015 - 0.08;
-    const jz = ((cursor * 23) % 11) * 0.015 - 0.08;
-    positions[i3] = wx + jx;
-    positions[i3 + 1] = wy + 0.14;
-    positions[i3 + 2] = wz + jz;
-
-    // Inherit partial car velocity + buoyancy + outward lateral drift so plume trails organically
     const speedMag = Math.hypot(vx, vz) || 1;
     const rightX = -vz / speedMag;
     const rightZ = vx / speedMag;
-    const sideDrift = sideSign * (0.45 + ((i * 7) % 5) * 0.14);
-
-    velX[i] = vx * 0.32 + rightX * sideDrift;
-    velY[i] = (isWet ? 1.45 : 0.95) + ((i * 11) % 7) * 0.12;
-    velZ[i] = vz * 0.32 + rightZ * sideDrift;
-
-    age[i] = 0;
-    maxLife[i] = isWet ? 0.55 + ((i % 4) * 0.1) : 0.95 + ((i % 7) * 0.1);
-    angles[i] = ((i * 1.37) % (Math.PI * 2));
-    angVel[i] = ((i % 2 === 0 ? 1 : -1) * (0.55 + (i % 5) * 0.16));
-    cells[i] = i % 4;
-    seed[i] = (i * 0.91) % 6.28;
-
-    const clamped = Math.min(1, Math.max(0.08, intensity));
-    baseSize[i] = (isWet ? 0.55 : 0.42) + clamped * 0.28;
-    sizes[i] = baseSize[i];
-    peakAlpha[i] = (isWet ? 0.28 : 0.34) * (0.45 + clamped * 0.55);
-    alphas[i] = 0.04;
-
-    if (surface === 'gravel') {
-      colors[i3] = 0.64;
-      colors[i3 + 1] = 0.54;
-      colors[i3 + 2] = 0.39;
-    } else if (surface === 'grass') {
-      colors[i3] = 0.42;
-      colors[i3 + 1] = 0.45;
-      colors[i3 + 2] = 0.31;
-    } else if (isWet) {
-      colors[i3] = 0.8;
-      colors[i3 + 1] = 0.86;
-      colors[i3 + 2] = 0.93;
-    } else {
-      const shade = 0.78 + (i % 4) * 0.04;
-      colors[i3] = shade;
-      colors[i3 + 1] = shade;
-      colors[i3 + 2] = Math.min(1, shade + 0.03);
-    }
+    const sideDrift = sideSign * 0.65;
+    emitParticle({
+      kind:
+        surface === 'gravel'
+          ? 'gravel-spray'
+          : surface === 'grass'
+            ? 'grass-dirt'
+            : isWet
+              ? 'water-spray'
+              : 'tyre-smoke',
+      wx: wx + ((cursor * 17) % 11) * 0.015 - 0.08,
+      wy: wy + 0.14,
+      wz: wz + ((cursor * 23) % 11) * 0.015 - 0.08,
+      vx: vx * 0.32 + rightX * sideDrift,
+      vy: (isWet ? 1.45 : 0.95) + ((cursor * 11) % 7) * 0.12,
+      vz: vz * 0.32 + rightZ * sideDrift,
+      size: (isWet ? 0.55 : 0.42) + Math.min(1, intensity) * 0.28,
+      life: isWet ? 0.65 : 1.05,
+      intensity: (isWet ? 0.28 : 0.34) * (0.45 + Math.min(1, intensity) * 0.55),
+    });
   };
 
   const emitCrashBurst: SoftSmokeSystem['emitCrashBurst'] = ({
@@ -288,50 +392,37 @@ export function createSoftSmokeSystem(
     severity,
   }) => {
     const baseCount = severity === 'heavy' ? 18 : severity === 'medium' ? 11 : 6;
-    const count = quality === 'Low' ? Math.ceil(baseCount * 0.5) : quality === 'Medium' ? Math.ceil(baseCount * 0.75) : baseCount;
+    const count =
+      quality === 'Low' ? Math.ceil(baseCount * 0.5) : quality === 'Medium' ? Math.ceil(baseCount * 0.75) : baseCount;
     for (let k = 0; k < count; k++) {
-      const i = cursor;
-      cursor = (cursor + 1) % poolSize;
-      const i3 = i * 3;
-      const ang = (k / Math.max(1, count)) * Math.PI * 2 + (i % 5) * 0.3;
-      const rad = 0.25 + (k % 3) * 0.22;
-      positions[i3] = wx + Math.cos(ang) * rad;
-      positions[i3 + 1] = wy + 0.28 + (k % 4) * 0.14;
-      positions[i3 + 2] = wz + Math.sin(ang) * rad;
-
+      const ang = (k / Math.max(1, count)) * Math.PI * 2 + (k % 5) * 0.3;
       const outSpd = (severity === 'heavy' ? 4.8 : severity === 'medium' ? 3.2 : 1.9) + (k % 3) * 0.6;
-      velX[i] = vx * 0.2 + Math.cos(ang) * outSpd;
-      velY[i] = 1.6 + (k % 4) * 0.55;
-      velZ[i] = vz * 0.2 + Math.sin(ang) * outSpd;
-
-      age[i] = 0;
-      maxLife[i] = severity === 'heavy' ? 1.45 + (k % 4) * 0.15 : 1.05 + (k % 3) * 0.12;
-      angles[i] = (i * 1.73) % (Math.PI * 2);
-      angVel[i] = (k % 2 === 0 ? 1 : -1) * 0.9;
-      cells[i] = i % 4;
-      seed[i] = (i * 0.77) % 6.28;
-
-      baseSize[i] = severity === 'heavy' ? 0.72 : severity === 'medium' ? 0.56 : 0.42;
-      sizes[i] = baseSize[i];
-      peakAlpha[i] = severity === 'heavy' ? 0.44 : severity === 'medium' ? 0.36 : 0.26;
-      alphas[i] = 0.08;
-
-      const dark = severity === 'heavy' ? 0.32 + (k % 3) * 0.07 : 0.52 + (k % 3) * 0.08;
-      colors[i3] = dark;
-      colors[i3 + 1] = dark * 0.98;
-      colors[i3 + 2] = dark * 0.95;
+      emitParticle({
+        kind: k % 3 === 0 ? 'kerb-spark' : 'tyre-smoke',
+        wx: wx + Math.cos(ang) * 0.35,
+        wy: wy + 0.3 + (k % 4) * 0.12,
+        wz: wz + Math.sin(ang) * 0.35,
+        vx: vx * 0.2 + Math.cos(ang) * outSpd,
+        vy: 1.8 + (k % 4) * 0.55,
+        vz: vz * 0.2 + Math.sin(ang) * outSpd,
+        size: k % 3 === 0 ? 0.14 : severity === 'heavy' ? 0.72 : 0.52,
+        life: k % 3 === 0 ? 0.45 : 1.25,
+        intensity: k % 3 === 0 ? 0.85 : 0.4,
+      });
     }
   };
 
   const _sunTmp = new THREE.Vector3();
+  let lastActiveCount = 0;
   const update: SoftSmokeSystem['update'] = (dt, elapsedSec, sunDirWorld, camera) => {
     if (useLitSprites && sunDirWorld && camera) {
       _sunTmp.copy(sunDirWorld).transformDirection(camera.matrixWorldInverse).normalize();
       sunDirVS.copy(_sunTmp);
     }
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    const drag = Math.exp(-2.85 * safeDt);
+    const drag = Math.exp(-2.6 * safeDt);
     let anyActive = false;
+    let activeNow = 0;
 
     for (let i = 0; i < poolSize; i++) {
       if (age[i] >= maxLife[i]) {
@@ -341,24 +432,23 @@ export function createSoftSmokeSystem(
         continue;
       }
       anyActive = true;
+      activeNow++;
       age[i] += safeDt;
       const t = Math.min(1, age[i] / maxLife[i]);
       const i3 = i * 3;
 
       velX[i] *= drag;
       velZ[i] *= drag;
-      velY[i] = velY[i] * Math.exp(-1.1 * safeDt) + 0.38 * safeDt; // gentle buoyancy + expansion
+      velY[i] -= gravityScale[i] * safeDt;
 
-      const turb = Math.sin(elapsedSec * 4.2 + seed[i]) * 0.42;
+      const turb = Math.sin(elapsedSec * 4.2 + seed[i]) * 0.38;
       positions[i3] += (velX[i] + turb) * safeDt;
       positions[i3 + 1] += velY[i] * safeDt;
-      positions[i3 + 2] += (velZ[i] + Math.cos(elapsedSec * 3.7 + seed[i]) * 0.36) * safeDt;
+      positions[i3 + 2] += (velZ[i] + Math.cos(elapsedSec * 3.7 + seed[i]) * 0.32) * safeDt;
 
       angles[i] += angVel[i] * safeDt;
-      // Size grows 3-4.6x smoothly across lifetime
-      sizes[i] = baseSize[i] * (1.0 + Math.pow(t, 0.72) * 3.6);
+      sizes[i] = Math.max(0.04, baseSize[i] * (1.0 + Math.pow(t, 0.72) * growthRate[i]));
 
-      // Fast-bloom in first 12% then slow organic ease-out fade
       const fadeEnv = t < 0.12 ? t / 0.12 : Math.pow(1 - (t - 0.12) / 0.88, 1.7);
       alphas[i] = peakAlpha[i] * fadeEnv;
     }
@@ -369,7 +459,9 @@ export function createSoftSmokeSystem(
       sizeAttr.needsUpdate = true;
       alphaAttr.needsUpdate = true;
       angleAttr.needsUpdate = true;
+      emissiveAttr.needsUpdate = true;
     }
+    lastActiveCount = activeNow;
   };
 
   const dispose = () => {
@@ -378,5 +470,14 @@ export function createSoftSmokeSystem(
     mat.dispose();
   };
 
-  return { mesh, emitTyreParticle, emitCrashBurst, update, dispose };
+  return {
+    mesh,
+    poolSize,
+    getActiveCount: () => lastActiveCount,
+    emitTyreParticle,
+    emitParticle,
+    emitCrashBurst,
+    update,
+    dispose,
+  };
 }

@@ -1615,25 +1615,6 @@ varying vec2 vMacroUv;`
 vMacroUv = aMacroUv;`
       );
 
-    if (isHighOrUltra && asphaltHeightMap) {
-      shader.uniforms.uDispCameraPos = nearCamUniform;
-      shader.uniforms.uAsphaltDispMap = { value: asphaltHeightMap };
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-uniform vec3 uDispCameraPos;
-uniform sampler2D uAsphaltDispMap;`
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-float dispDist = length((modelMatrix * vec4(transformed, 1.0)).xz - uDispCameraPos.xz);
-float dispFade = 1.0 - smoothstep(26.0, 60.0, dispDist);
-float hSample = texture2D(uAsphaltDispMap, uv).r - 0.5;
-transformed.y += hSample * 0.014 * dispFade;`
-        );
-    }
     if (ultraMonza && ultraRubberTex) {
       shader.fragmentShader = shader.fragmentShader
         .replace(

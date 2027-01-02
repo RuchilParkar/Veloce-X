@@ -29,6 +29,7 @@ import {
   stepCarDynamics,
 } from '../../engine/carPhysics';
 import { createSoftSmokeSystem } from '../../engine/smokeParticles';
+import { HalfResSsrPass } from '../../engine/ssrPass';
 import {
   clampAnisotropy,
   getCarContactShadowTexture,
@@ -51,6 +52,7 @@ import {
   triggerGamepadRumble,
   useMenuGamepadNavigation,
 } from '../../input/gamepad';
+import { acquireSharedWebGLRenderer, releaseSharedWebGLRenderer } from '../../utils/sharedRenderer';
 import {
   CameraMode,
   CarUpgrades,
@@ -76,6 +78,16 @@ import {
 import { LiveDashData } from '../race/WrapAroundDash';
 import { TouchDriveState } from '../race/MobileControls';
 import { detectPrimaryTouchDevice, syncAppHeightVar } from '../../utils/device';
+import { detectWebGLGpuInfo } from '../../utils/gpuInfo';
+import {
+  PASS_LABELS,
+  ProfileCaptureSession,
+  ProfileCaptureSummary,
+  ProfilePassName,
+  createGpuProfiler,
+} from '../../utils/gpuProfiler';
+
+let activeRaceRendererCount = 0;
 
 interface RaceSceneProps {
   raceConfig: RaceConfig;
@@ -465,6 +477,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [showTimingDebug, setShowTimingDebug] = useState(false);
+  const [profileCapturing, setProfileCapturing] = useState(false);
+  const [profileSummary, setProfileSummary] = useState<ProfileCaptureSummary | null>(null);
+  const startProfileCaptureRef = useRef<(() => void) | null>(null);
   const timingDebugRef = useRef<HTMLDivElement | null>(null);
   const [postCutsceneOpen, setPostCutsceneOpen] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
@@ -761,10 +776,34 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       scene.fog = new THREE.FogExp2(ultraFogColor, ultraFogDensity);
     }
 
-    const renderer = new THREE.WebGLRenderer({
+    const renderer = acquireSharedWebGLRenderer({
       antialias: isHigh && !isMobileScreen && !isUltraMonza,
-      powerPreference: 'high-performance',
     });
+    renderer.setClearColor(0x000000, 1);
+    activeRaceRendererCount += 1;
+    if (activeRaceRendererCount > 1) {
+      console.warn(`[RaceScene] Duplicate WebGLRenderer detected (active=${activeRaceRendererCount})`);
+    }
+    const gpuInfo = detectWebGLGpuInfo(renderer.getContext());
+    console.info(
+      `[GPU] Active WebGL Renderer: ${gpuInfo.rendererName}${
+        gpuInfo.isIntegratedOrSoftware
+          ? ' [WARNING: Integrated/Software GPU detected — set browser to High Performance GPU in Windows Graphics Settings]'
+          : ' [Hardware GPU]'
+      }`
+    );
+    const gpuProfiler = createGpuProfiler(renderer.getContext());
+    const profileCapture = new ProfileCaptureSession();
+    const startProfileCapture = () => {
+      profileCapture.start(10);
+      setProfileCapturing(true);
+      setProfileSummary(null);
+      setShowTimingDebug(true);
+      console.info(`[Profile] Started 10s capture on ${trackData.name} (${cameraModeRef.current}, ${qualityPreset})...`);
+    };
+    startProfileCaptureRef.current = startProfileCapture;
+    (window as unknown as Record<string, unknown>).__indusStartProfileCapture = startProfileCapture;
+
     const maxDpr = isTouchPrimary
       ? 1.35
       : isLow
@@ -926,6 +965,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let envRT: THREE.WebGLRenderTarget | null = null;
     let ultraComposer: EffectComposer | null = null;
     let gtaoPass: GTAOPass | null = null;
+    let ssrPass: HalfResSsrPass | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let godRaysPass: HalfResGodRaysPass | null = null;
     let motionBlurPass: ShaderPass | null = null;
@@ -1572,6 +1612,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       } else if (code === 'F3') {
         e.preventDefault();
         setShowTimingDebug((prev) => !prev);
+      } else if (code === 'F4') {
+        e.preventDefault();
+        startProfileCaptureRef.current?.();
       } else if (code === 'KeyE' && !pausedRef.current) {
         pendingShiftUp = true;
       } else if (code === 'KeyQ' && !pausedRef.current) {
@@ -1855,18 +1898,26 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     if ((isHigh || isUltraMonza) && !isMobileScreen) {
       const curPr = renderer.getPixelRatio();
-      const rt = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.round(width * curPr)),
-        Math.max(1, Math.round(height * curPr)),
-        {
-          type: THREE.HalfFloatType,
-          samples: renderer.capabilities.isWebGL2 ? (isUltraMonza ? 4 : 2) : 0,
-        }
-      );
+      const rtW = Math.max(1, Math.round(width * curPr));
+      const rtH = Math.max(1, Math.round(height * curPr));
+      const depthTex = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
+      const rt = new THREE.WebGLRenderTarget(rtW, rtH, {
+        type: THREE.HalfFloatType,
+        depthTexture: depthTex,
+      });
       ultraComposer = new EffectComposer(renderer, rt);
       ultraComposer.setPixelRatio(curPr);
       ultraComposer.setSize(width, height);
       ultraComposer.addPass(new RenderPass(scene, camera));
+
+      ssrPass = new HalfResSsrPass(
+        rtW,
+        rtH,
+        camera,
+        depthTex,
+        qualityPreset === 'Ultra' ? 14 : 10
+      );
+      ultraComposer.addPass(ssrPass);
 
       if (isUltraMonza && qualityPreset === 'Ultra') {
         gtaoPass = new GTAOPass(scene, camera, width, height);
@@ -1914,6 +1965,99 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       outputPass = new OutputPass();
       ultraComposer.addPass(outputPass);
+
+      // Wrap each EffectComposer pass to measure per-pass GPU & CPU timing
+      const tagPass = (passObj: Pass | null, passName: ProfilePassName) => {
+        if (!passObj) return;
+        const origRender = passObj.render.bind(passObj);
+        passObj.render = (r, wb, rb, dtSec, maskActive) => {
+          gpuProfiler.beginPass(passName);
+          origRender(r, wb, rb, dtSec, maskActive);
+          gpuProfiler.endPass();
+        };
+      };
+      tagPass(ultraComposer.passes[0] ?? null, 'mainScene');
+      tagPass(ssrPass, 'ssr');
+      tagPass(gtaoPass, 'ambientOcclusion');
+      tagPass(bloomPass, 'bloom');
+      tagPass(godRaysPass, 'otherPost');
+      tagPass(motionBlurPass, 'motionBlur');
+      tagPass(heatHazePass, 'otherPost');
+      tagPass(outputPass, 'otherPost');
+    }
+
+    // Precompute static scene diagnostics (light count, shadow casters, instanced meshes)
+    let sceneLightCount = 0;
+    let sceneShadowCasterCount = 0;
+    let instancedMeshCount = 0;
+    let totalInstanceCount = 0;
+    scene.traverse((obj) => {
+      if ((obj as THREE.Light).isLight) sceneLightCount++;
+      if (obj.castShadow) sceneShadowCasterCount++;
+      if (obj instanceof THREE.InstancedMesh) {
+        instancedMeshCount++;
+        totalInstanceCount += obj.count;
+      }
+    });
+    const rtList: string[] = [];
+    if (ultraComposer) {
+      rtList.push(`${ultraComposer.renderTarget1.width}x${ultraComposer.renderTarget1.height}`);
+    }
+
+    // Ranked triangle breakdown by category for complexity verification
+    {
+      const triTotals: Record<string, number> = {
+        trees: 0,
+        crowd: 0,
+        buildings: 0,
+        barriers: 0,
+        cars: 0,
+        terrain: 0,
+        others: 0,
+      };
+      const classifyObj = (obj: THREE.Object3D): keyof typeof triTotals => {
+        let cur: THREE.Object3D | null = obj;
+        let hint = '';
+        while (cur) {
+          if (cur.name) hint += ' ' + cur.name.toLowerCase();
+          cur = cur.parent;
+        }
+        if (hint.includes('tree') || hint.includes('foliage') || hint.includes('pine') || hint.includes('bush') || hint.includes('shrub')) return 'trees';
+        if (hint.includes('crowd') || hint.includes('spectator') || hint.includes('fan') || hint.includes('seat') || hint.includes('grandstand')) return 'crowd';
+        if (hint.includes('building') || hint.includes('paddock') || hint.includes('tower') || hint.includes('garage') || hint.includes('town') || hint.includes('tent')) return 'buildings';
+        if (hint.includes('barrier') || hint.includes('tecpro') || hint.includes('guard') || hint.includes('fence') || hint.includes('tyrewall')) return 'barriers';
+        if (hint.includes('car') || hint.includes('chassis') || hint.includes('wheel') || hint.includes('wing')) return 'cars';
+        if (hint.includes('terrain') || hint.includes('track') || hint.includes('asphalt') || hint.includes('road') || hint.includes('grass') || hint.includes('gravel') || hint.includes('kerb') || hint.includes('runoff')) return 'terrain';
+        return 'others';
+      };
+      const topMeshes: Array<{ label: string; tris: number; count: number; castShadow: boolean }> = [];
+      scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const geo = obj.geometry;
+        if (!geo) return;
+        const pos = geo.getAttribute('position');
+        if (!pos) return;
+        const baseTris = geo.index ? geo.index.count / 3 : pos.count / 3;
+        const count = obj instanceof THREE.InstancedMesh ? obj.count : 1;
+        const total = Math.round(baseTris * count);
+        const cat = classifyObj(obj);
+        triTotals[cat] += total;
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const label = `${obj.name || obj.parent?.name || 'mesh'}[${geo.type}:${Math.round(baseTris)}x${count}:${mat?.type || ''}]`;
+        topMeshes.push({ label, tris: total, count, castShadow: obj.castShadow });
+      });
+      topMeshes.sort((a, b) => b.tris - a.tris);
+      const ranked = Object.entries(triTotals)
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, v]) => `${k}: ${(v / 1000).toFixed(1)}k`);
+      console.info(`[TriBreakdown] ${ranked.join(' | ')} (casters: ${sceneShadowCasterCount})`);
+      console.info(
+        `[TriTop15] ${topMeshes
+          .slice(0, 15)
+          .map((m) => `${m.label}=${(m.tris / 1000).toFixed(1)}k${m.castShadow ? '(S)' : ''}`)
+          .join(' | ')}`
+      );
+      (window as unknown as Record<string, unknown>).__indusTriBreakdown = { triTotals, top15: topMeshes.slice(0, 15) };
     }
 
     // Pre-align initial camera, shadows & compile ALL shaders/textures before countdown ends
@@ -2149,6 +2293,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       : null;
     const mirrorLeftCam = new THREE.PerspectiveCamera(56, mirrorW / mirrorH, 0.25, 320);
     const mirrorRightCam = new THREE.PerspectiveCamera(56, mirrorW / mirrorH, 0.25, 320);
+    if (!isLow && mirrorLeftTarget) {
+      void renderer.compileAsync(scene, mirrorLeftCam);
+    }
 
     // Pre-allocated cockpit & mirror math temporaries (zero frame allocations)
     const _cockpitEyeLocal = new THREE.Vector3();
@@ -2858,8 +3005,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let smoothedSteer = 0;
     let currentSurfaceForFx: 'asphalt' | 'kerb' | 'runoff' | 'gravel' | 'grass' = 'asphalt';
     const basePixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
-    const applyDynPixelRatio = (scale: number) => {
-      renderer.setPixelRatio(basePixelRatio * scale);
+    const applyDynPixelRatio = (scale: number, highFrameTime = false) => {
+      const cap = highFrameTime ? Math.min(1.25, basePixelRatio) : basePixelRatio;
+      renderer.setPixelRatio(Math.min(1.5, cap * scale));
       if (ultraComposer) {
         const curW = container.clientWidth || window.innerWidth;
         const curH = container.clientHeight || window.innerHeight;
@@ -2902,7 +3050,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               dynHighStreakSec = 0;
               if (dynLowStreakSec >= 0.8 && dynResScale > 0.72) {
                 dynResScale = Math.max(0.72, +(dynResScale - 0.1).toFixed(2));
-                applyDynPixelRatio(dynResScale);
+                applyDynPixelRatio(dynResScale, true);
                 dynLowStreakSec = 0;
               }
             } else if (avgFrameMs < targetBudgetMs * 0.78 && dynResScale < 1.0) {
@@ -2910,7 +3058,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               dynLowStreakSec = 0;
               if (dynHighStreakSec >= 3.0) {
                 dynResScale = Math.min(1.0, +(dynResScale + 0.05).toFixed(2));
-                applyDynPixelRatio(dynResScale);
+                applyDynPixelRatio(dynResScale, false);
                 dynHighStreakSec = 0;
               }
             } else {
@@ -3628,6 +3776,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const vzFx = fwdZFx * playerState.speed;
 
         if (raceStarted && speedAbs > 6) {
+          const isWetNow = avgWetness > 0.2 || dynWeather.rainIntensity > 0.15;
           if (playerState.dyn.frontSmokeStrength > 0.08) {
             [-1, 1].forEach((sideSign) => {
               smokeSystem.emitTyreParticle({
@@ -3638,7 +3787,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 vz: vzFx,
                 sideSign,
                 surface: currentSurfaceForFx,
-                isWet: avgWetness > 0.2 || dynWeather.rainIntensity > 0.15,
+                isWet: isWetNow,
                 intensity: playerState.dyn.frontSmokeStrength,
               });
             });
@@ -3653,11 +3802,111 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 vz: vzFx,
                 sideSign,
                 surface: currentSurfaceForFx,
-                isWet: avgWetness > 0.2 || dynWeather.rainIntensity > 0.15,
+                isWet: isWetNow,
                 intensity: playerState.dyn.rearSmokeStrength,
               });
             });
           }
+          if (isWetNow && speedAbs > 14) {
+            smokeSystem.emitParticle({
+              kind: 'water-spray',
+              wx: playerState.pos.x - fwdXFx * 2.1,
+              wy: playerState.pos.y + 0.32,
+              wz: playerState.pos.z - fwdZFx * 2.1,
+              vx: vxFx * 0.25,
+              vy: 1.8 + (speedAbs / maxSpeedMs) * 1.4,
+              vz: vzFx * 0.25,
+              size: 0.65,
+              life: 0.55,
+              intensity: 0.28 + dynWeather.rainIntensity * 0.24,
+            });
+          }
+          if (brake > 0.65 && speedAbs > 22) {
+            smokeSystem.emitParticle({
+              kind: 'brake-dust',
+              wx: playerState.pos.x + rightXFx * 0.9 + fwdXFx * 1.5,
+              wy: playerState.pos.y + 0.24,
+              wz: playerState.pos.z + rightZFx * 0.9 + fwdZFx * 1.5,
+              vx: vxFx * 0.35,
+              vy: 0.65,
+              vz: vzFx * 0.35,
+              size: 0.28,
+              life: 0.45,
+              intensity: 0.26,
+            });
+            if (!isLow && simStepsTotal % 2 === 0) {
+              smokeSystem.emitParticle({
+                kind: 'brake-spark',
+                wx: playerState.pos.x - rightXFx * 0.9 + fwdXFx * 1.5,
+                wy: playerState.pos.y + 0.22,
+                wz: playerState.pos.z - rightZFx * 0.9 + fwdZFx * 1.5,
+                vx: vxFx * 0.25 + (Math.random() - 0.5) * 3.5,
+                vy: 1.2 + Math.random() * 1.8,
+                vz: vzFx * 0.25 + (Math.random() - 0.5) * 3.5,
+                size: 0.11,
+                life: 0.32,
+                intensity: 0.9,
+              });
+            }
+          }
+          if (!isLow && playerState.dyn.kerbIntensity > 0.55 && speedAbs > 18) {
+            smokeSystem.emitParticle({
+              kind: 'kerb-spark',
+              wx: playerState.pos.x - fwdXFx * 1.2,
+              wy: playerState.pos.y + 0.12,
+              wz: playerState.pos.z - fwdZFx * 1.2,
+              vx: vxFx * 0.2 + (Math.random() - 0.5) * 4,
+              vy: 1.8 + Math.random() * 2.2,
+              vz: vzFx * 0.2 + (Math.random() - 0.5) * 4,
+              size: 0.12,
+              life: 0.34,
+              intensity: 0.85,
+            });
+          }
+          if (!isLow && exhaustDrive > 0.4) {
+            smokeSystem.emitParticle({
+              kind: 'exhaust-shimmer',
+              wx: playerState.pos.x - fwdXFx * 2.15,
+              wy: playerState.pos.y + 0.42,
+              wz: playerState.pos.z - fwdZFx * 2.15,
+              vx: vxFx * 0.15,
+              vy: 0.5,
+              vz: vzFx * 0.15,
+              size: 0.22,
+              life: 0.25,
+              intensity: 0.14,
+            });
+          }
+        }
+        if (!isLow && dynWeather.rainIntensity > 0.2 && simStepsTotal % 2 === 0) {
+          const sx = playerState.pos.x + (Math.random() - 0.5) * 28;
+          const sz = playerState.pos.z + (Math.random() - 0.5) * 28;
+          smokeSystem.emitParticle({
+            kind: 'rain-splash',
+            wx: sx,
+            wy: playerState.pos.y + 0.08,
+            wz: sz,
+            vx: 0,
+            vy: 1.4,
+            vz: 0,
+            size: 0.16,
+            life: 0.22,
+            intensity: 0.35,
+          });
+        }
+        if (playerState.finished && !isLow && simStepsTotal % 3 === 0) {
+          smokeSystem.emitParticle({
+            kind: 'confetti',
+            wx: playerState.pos.x + (Math.random() - 0.5) * 14,
+            wy: playerState.pos.y + 5.5,
+            wz: playerState.pos.z + (Math.random() - 0.5) * 14,
+            vx: (Math.random() - 0.5) * 2.5,
+            vy: 0.6,
+            vz: (Math.random() - 0.5) * 2.5,
+            size: 0.18,
+            life: 1.8,
+            intensity: 0.85,
+          });
         }
         smokeSystem.update(frameDt, simTimeMs / 1000, sunOffset, camera);
 
@@ -3965,8 +4214,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           if (r.isPlayer) return;
           const dSq = r.pos.distanceToSquared(camera.position);
           if (useCsmShadows) {
-            const nearShadow = dSq < 55 * 55;
+            const nearShadow = dSq < 36 * 36;
             if (r.rig.bodyPivot.castShadow !== nearShadow) {
+              r.rig.bodyPivot.castShadow = nearShadow;
               r.rig.bodyPivot.traverse((ch) => {
                 if (ch instanceof THREE.Mesh) ch.castShadow = nearShadow;
               });
@@ -4143,7 +4393,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (mode === 'Cockpit') {
         playerState.rig.group.updateMatrixWorld(true);
         const bodyMatWorld = playerState.rig.bodyPivot.matrixWorld;
-        const eyeSpec = playerCar.design.cockpit?.eyeOffset ?? [0, 0.71, -0.04];
+        const eyeSpec = playerCar.design.cockpit?.eyeOffset ?? [0, 0.94, 0.14];
         const headMotionSetting = settingsRef.current.headMotion ?? 'Normal';
         const hmMult = headMotionSetting === 'Off' ? 0 : headMotionSetting === 'Low' ? 0.45 : 1.0;
 
@@ -4195,7 +4445,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const lookDist = 18;
         _cockpitLookLocal.set(
           _cockpitEyeLocal.x - Math.sin(cockpitLookYaw) * lookDist,
-          _cockpitEyeLocal.y - 0.80,
+          _cockpitEyeLocal.y - 1.35,
           _cockpitEyeLocal.z - Math.cos(cockpitLookYaw) * lookDist
         );
         _cockpitUpLocal.set(Math.sin(cockpitHeadRoll), Math.cos(cockpitHeadRoll), 0).normalize();
@@ -4233,9 +4483,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             mirrorCam.lookAt(_mirrorLookWorld);
 
             const prevTarget = renderer.getRenderTarget();
+            gpuProfiler.beginPass('mirrors');
             renderer.setRenderTarget(mirrorTarget);
             renderer.clear();
             renderer.render(scene, mirrorCam);
+            gpuProfiler.endPass();
             renderer.setRenderTarget(prevTarget);
             nextMirrorSide = nextMirrorSide === 0 ? 1 : 0;
           }
@@ -4295,6 +4547,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       builtTrack.updateCulling(camera);
       builtTrack.updateGroundDisplacement(camera.position);
+      gpuProfiler.beginPass('skyClouds');
       cloudSystem.update(renderer, {
         timeSec: renderSimTimeMs * 0.001,
         sunDir: sunOffset,
@@ -4306,6 +4559,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         isPaused: pausedRef.current,
         camera,
       });
+      gpuProfiler.endPass();
       builtTrack.setCloudShadow(cloudSystem.cloudShadowTexture, cloudSystem.cloudShadowOffset);
 
       if (csm) {
@@ -4329,6 +4583,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         sun.position.copy(camPlayerPos).add(sunOffset);
         sun.target.position.copy(camPlayerPos);
         sun.target.updateMatrixWorld();
+      }
+      if (ssrPass) {
+        ssrPass.updateState(camera, avgWetness);
       }
       if (godRaysPass) {
         const sunProj = _carFwd.copy(camera.position).addScaledVector(sunOffset, 40).project(camera);
@@ -4373,9 +4630,38 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (ultraComposer) {
         ultraComposer.render();
       } else {
+        gpuProfiler.beginPass('mainScene');
         renderer.render(scene, camera);
+        gpuProfiler.endPass();
       }
+      gpuProfiler.endFrame();
       lastJsTimeMs = +(performance.now() - frameStartCpu).toFixed(2);
+
+      if (profileCapture.active) {
+        const finished = profileCapture.recordFrame(
+          performance.now(),
+          frameDt * 1000,
+          lastJsTimeMs,
+          gpuProfiler,
+          renderer.info.render.calls,
+          renderer.info.render.triangles
+        );
+        if (finished) {
+          const summary = profileCapture.buildSummary(
+            trackData.name,
+            cameraModeRef.current,
+            qualityPreset,
+            gpuProfiler.gpuTimerAvailable
+          );
+          setProfileCapturing(false);
+          setProfileSummary(summary);
+          (window as unknown as Record<string, unknown>).__indusLastProfileReport = summary;
+          console.info(
+            `[Profile Complete] ${summary.sceneName} (${summary.cameraMode}, ${summary.quality}) — ${summary.bound} | Avg ${summary.avgFps} FPS | 1% Low ${summary.onePercentLowFps} FPS | Worst ${summary.worstFrameMs}ms | Calls ${summary.drawCalls} | Tris ${summary.triangles}`
+          );
+          console.table(summary.rankedPasses);
+        }
+      }
 
       // Sync HUD ~20 times/sec & expose lightweight perf stats for verification
       if (now - lastHudSync > 65) {
@@ -4393,10 +4679,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           const fpsNow = frameDt > 0.0001 ? Math.round(1 / frameDt) : 0;
           const wt = playerState.dyn.wheelTempsC;
           const texMemMb = (getCachedTextureMemoryBytes() / (1024 * 1024)).toFixed(1);
+          const gpuFrameStr = gpuProfiler.gpuTimerAvailable
+            ? `${gpuProfiler.getTotalGpuMs().toFixed(2)}ms GPU`
+            : 'GPU timer unavailable';
+          const progCount = renderer.info.programs?.length ?? 0;
+          const rtDesc = rtList.length > 0 ? `${rtList.length} (${rtList.join(', ')})` : '0';
+          const passSummary = (['mainScene', 'skyClouds', 'ssr', 'ambientOcclusion', 'bloom', 'motionBlur', 'mirrors', 'otherPost'] as ProfilePassName[])
+            .map((p) => `${PASS_LABELS[p].split(' ')[0]}:${(gpuProfiler.gpuTimerAvailable ? gpuProfiler.getPassGpuMs(p) : gpuProfiler.getPassCpuMs(p)).toFixed(1)}ms`)
+            .join(' ');
           timingDebugRef.current.textContent =
-            `SIM ${fmt(raceClockMs)} | REAL ${fmt(realRaceClockMs)} | DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms | STEPS ${simStepsTotal} (120Hz)` +
-            ` | ${fpsNow} FPS (${frameMsNow}ms) | ${renderer.info.render.calls} CALLS | ${Math.round(renderer.info.render.triangles / 1000)}k TRIS | ${renderer.info.memory.textures} TEX | ${texMemMb}MB GPU` +
-            ` | ${dynWeather.currentMode} WET ${Math.round(avgWetness * 100)}% RAIN ${Math.round(dynWeather.rainIntensity * 100)}% TRACK ${Math.round(dynWeather.trackTempC)}°C` +
+            `GPU: ${gpuInfo.shortName}${gpuInfo.isIntegratedOrSoftware ? ' (iGPU/SW!)' : ''} | DPR ${renderer.getPixelRatio().toFixed(2)} | JS ${lastJsTimeMs.toFixed(1)}ms | ${gpuFrameStr}` +
+            ` | ${fpsNow} FPS (${frameMsNow}ms) | ${renderer.info.render.calls} CALLS | ${Math.round(renderer.info.render.triangles / 1000)}k TRIS | ${progCount} PROGS | ${renderer.info.memory.textures} TEX (${texMemMb}MB) | RTs ${rtDesc} | LIGHTS ${sceneLightCount} | CASTERS ${sceneShadowCasterCount} | PARTS ${smokeSystem.getActiveCount()}/${smokeSystem.poolSize} | INST ${instancedMeshCount} (${totalInstanceCount})` +
+            ` | PASSES [${passSummary}]` +
+            ` | SIM ${fmt(raceClockMs)} (DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms) | ${dynWeather.currentMode} WET ${Math.round(avgWetness * 100)}% TRACK ${Math.round(dynWeather.trackTempC)}°C` +
             ` | TYRES FL:${Math.round(wt[0])}° FR:${Math.round(wt[1])}° RL:${Math.round(wt[2])}° RR:${Math.round(wt[3])}°`;
         }
         (window as unknown as Record<string, unknown>).__indusPerfStats = {
@@ -4573,6 +4868,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           trackWetness: avgWetness,
           weatherForecast: dynWeather.forecastText,
           trackTempC: Math.round(dynWeather.trackTempC),
+          gpuWarning: gpuInfo.isIntegratedOrSoftware ? gpuInfo.rendererName : null,
           isPitting,
           pitProgress: isPitting ? Math.min(1, pitTimer / activePitDurationSec) : 0,
           pitStopsDone,
@@ -4615,6 +4911,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       mirrorLeftMat?.dispose();
       mirrorRightMat?.dispose();
       playerState.rig.wheelDashboard?.dispose();
+      startProfileCaptureRef.current = null;
+      gpuProfiler.dispose();
       smokeSystem.dispose();
       cloudSystem.dispose();
       contactShadowGeo.dispose();
@@ -4622,6 +4920,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       csm?.remove();
       csm?.dispose();
       gtaoPass?.dispose();
+      ssrPass?.dispose();
       bloomPass?.dispose();
       outputPass?.dispose();
       ultraComposer?.dispose();
@@ -4645,11 +4944,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
       });
       configureAtmosphericFogShader({ enabled: false });
-      renderer.dispose();
-      renderer.forceContextLoss();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
+      activeRaceRendererCount = Math.max(0, activeRaceRendererCount - 1);
+      releaseSharedWebGLRenderer(renderer.domElement, container);
     };
   }, [raceConfig, carUpgrades, raceKey]);
 
@@ -4680,11 +4976,49 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     >
       <div ref={containerRef} className="race-canvas-root fixed inset-0 w-full h-full" />
       {showTimingDebug && (
-        <div
-          ref={timingDebugRef}
-          className="pointer-events-none fixed top-2 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded bg-black/85 border border-cyan-400/50 font-mono-tech text-[11px] text-cyan-300 whitespace-nowrap"
-        >
-          SIM 0:00.000 | REAL 0:00.000 | DRIFT +0.0ms | STEPS 0 (120Hz)
+        <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 max-w-[96vw]">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/88 border border-cyan-400/50 font-mono-tech text-[10px] text-cyan-300">
+            <div ref={timingDebugRef} className="break-all">
+              F3 Telemetry loading…
+            </div>
+            <button
+              type="button"
+              data-testid="f3-profile-capture-btn"
+              onClick={() => startProfileCaptureRef.current?.()}
+              className="shrink-0 px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400 text-cyan-200 font-semibold cursor-pointer"
+            >
+              {profileCapturing ? 'Recording 10s…' : 'Profile Capture (F4)'}
+            </button>
+          </div>
+          {profileSummary && (
+            <div
+              data-testid="f3-profile-report"
+              className="w-full max-w-2xl p-3 rounded-xl bg-black/92 border border-cyan-400/50 font-mono-tech text-[11px] text-slate-100 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/15">
+                <span className="font-bold text-cyan-300">
+                  {profileSummary.sceneName} · {profileSummary.cameraMode} · {profileSummary.quality} ({profileSummary.bound})
+                </span>
+                <span>
+                  Avg {profileSummary.avgFps} FPS · 1% Low {profileSummary.onePercentLowFps} FPS · Worst {profileSummary.worstFrameMs}ms
+                </span>
+              </div>
+              <div className="mt-1.5 grid grid-cols-4 gap-1 text-[10px] text-slate-400">
+                <span>PASS</span>
+                <span>GPU MS</span>
+                <span>CPU MS</span>
+                <span>SHARE</span>
+              </div>
+              {profileSummary.rankedPasses.map((row) => (
+                <div key={row.pass} className="grid grid-cols-4 gap-1 text-[10px] py-0.5 border-t border-white/5">
+                  <span className="truncate text-slate-200">{row.pass}</span>
+                  <span>{profileSummary.gpuTimerAvailable ? row.gpuMs.toFixed(2) : 'N/A'}</span>
+                  <span>{row.cpuMs.toFixed(2)}</span>
+                  <span>{row.sharePct}%</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <RaceHUD

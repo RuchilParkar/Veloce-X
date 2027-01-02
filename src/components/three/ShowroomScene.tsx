@@ -6,6 +6,7 @@ import { clampAnisotropy } from '../../engine/proceduralTextures';
 import { getCarHeroColor } from '../ui/tokens';
 import { CarbonFinish, GraphicsQuality, MenuScreen } from '../../types/game';
 import { detectPrimaryTouchDevice, syncAppHeightVar } from '../../utils/device';
+import { acquireSharedWebGLRenderer, releaseSharedWebGLRenderer } from '../../utils/sharedRenderer';
 
 export type InspectorTarget = 'overview' | 'front-wing' | 'cockpit' | 'wheel' | 'diffuser';
 
@@ -88,10 +89,8 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     const isMobileScreen = width < 768 || isTouchPrimary;
     const enableShadows = !isLow && !isMobileScreen;
 
-    const renderer = new THREE.WebGLRenderer({
-      alpha: true,
+    const renderer = acquireSharedWebGLRenderer({
       antialias: !isLow,
-      powerPreference: 'high-performance',
     });
     renderer.setClearColor(0x000000, 0);
     const maxDpr = isTouchPrimary ? 1.5 : isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 2 : 1.35;
@@ -789,10 +788,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       beamTex.dispose();
       dustGeo?.dispose();
       dustMat?.dispose();
-      renderer.dispose();
-      if (dom.parentNode === container) {
-        container.removeChild(dom);
-      }
+      releaseSharedWebGLRenderer(dom, container);
     };
   }, [graphicsQuality]);
 

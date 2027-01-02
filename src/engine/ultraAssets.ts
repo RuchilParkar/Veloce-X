@@ -208,7 +208,9 @@ export function getUltraPbrSet(
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
     }
-    tex.needsUpdate = true;
+    if (tex.image || (tex instanceof THREE.CompressedTexture && tex.mipmaps && tex.mipmaps.length > 0)) {
+      tex.needsUpdate = true;
+    }
     return tex;
   };
 
@@ -292,7 +294,9 @@ export function loadHeightKtx2(
     tex.repeat.set(repeatX, repeatY);
     tex.anisotropy = anisotropy;
     tex.colorSpace = THREE.NoColorSpace;
-    tex.needsUpdate = true;
+    if (tex.image || (tex.mipmaps && tex.mipmaps.length > 0)) {
+      tex.needsUpdate = true;
+    }
     return tex;
   });
 }
