@@ -1,7 +1,6 @@
 import React from 'react';
-import { ArrowRight, Flag, Fuel, Map, Play, Sun, Sunrise, Sunset, Wrench } from 'lucide-react';
-import { ALL_TYRE_COMPOUNDS, TYRE_COMPOUNDS, getUpgradedCarSpecs } from '../../data/cars';
-import { ALL_WEATHER_MODES, WEATHER_PRESETS } from '../../data/weather';
+import { ArrowRight, Flag, Fuel, Map, Play, Sun, Sunrise, Sunset } from 'lucide-react';
+import { TYRE_COMPOUNDS } from '../../data/cars';
 import {
   CarUpgrades,
   CircuitTrack,
@@ -15,8 +14,18 @@ import {
   WeatherSelection,
 } from '../../types/game';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
-import { Button, Chip, Panel, StatBar } from '../ui';
+import { Button, Chip, Panel } from '../ui';
 import { soundEngine } from '../../audio/soundEngine';
+
+const SETUP_TYRE_COMPOUNDS: TyreCompound[] = ['Soft', 'Medium', 'Hard', 'Intermediate', 'Full Wet'];
+const SETUP_WEATHER_OPTIONS: WeatherSelection[] = [
+  'Clear',
+  'Overcast',
+  'Rain',
+  'Heavy Rain',
+  'Dynamic',
+  'Random',
+];
 
 interface PlayViewProps {
   selectedCar: FormulaCar;
@@ -94,7 +103,7 @@ const TIME_OPTIONS: Array<{
 
 export const PlayView: React.FC<PlayViewProps> = ({
   selectedCar,
-  carUpgrades,
+  carUpgrades: _carUpgrades,
   selectedTrack,
   raceConfig,
   isCompact = false,
@@ -110,7 +119,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onNavigate,
   onStartRace,
 }) => {
-  const effectiveSpecs = getUpgradedCarSpecs(selectedCar.specs, carUpgrades);
   const isRealRace = raceConfig.raceCategory === 'Real Race';
   const activeDiff = DIFFICULTIES.find((d) => d.id === raceConfig.difficulty) ?? DIFFICULTIES[1];
   const activeTime = TIME_OPTIONS.find((t) => t.id === raceConfig.timeOfDay) ?? TIME_OPTIONS[1];
@@ -192,7 +200,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   Starting Tyre
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {ALL_TYRE_COMPOUNDS.map((compound) => {
+                  {SETUP_TYRE_COMPOUNDS.map((compound) => {
                     const info = TYRE_COMPOUNDS[compound];
                     const active = raceConfig.startingTyre === compound;
                     return (
@@ -361,28 +369,28 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }
 
   return (
-    <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-5 sm:px-7 md:px-10 py-5">
-      <div className="max-w-[1440px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Race Setup Glass Panel */}
-        <Panel strong accent="red" className="lg:col-span-7 p-6 space-y-5 iv-anim-left">
-          <div className="flex items-center justify-between pb-3.5 border-b border-white/10">
-            <div>
-              <div className="text-[10px] font-display font-bold uppercase tracking-[0.2em] text-[#ff7840]">
-                Event Configuration
-              </div>
-              <h2 className="font-hero italic font-black text-2xl text-white mt-0.5">
+    <div className="relative z-10 flex-1 min-h-0 flex items-center px-5 sm:px-7 md:px-10 py-3 overflow-hidden">
+      <div className="w-full max-w-[1440px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+        {/* Left: Race Setup Glass Panel (fits on one screen without scrolling) */}
+        <Panel strong accent="red" className="lg:order-1 lg:col-span-7 p-4 sm:p-5 space-y-3 iv-anim-left">
+          <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
+            <div className="flex items-baseline gap-3">
+              <h2 className="font-hero italic font-black text-xl text-white">
                 Race Setup
               </h2>
+              <span className="text-[10px] font-display font-bold uppercase tracking-[0.18em] text-[#ff7840]">
+                Event Configuration
+              </span>
             </div>
             <Chip tone="cyan">{selectedTrack.lengthKm * raceConfig.laps >= 1 ? `${(selectedTrack.lengthKm * raceConfig.laps).toFixed(1)} km total` : ''}</Chip>
           </div>
 
           {/* Race Category */}
           <div>
-            <div className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-2">
+            <div className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-1.5">
               Category
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {CATEGORY_OPTIONS.map((cat) => {
                 const active = raceConfig.raceCategory === cat.id;
                 return (
@@ -393,7 +401,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       soundEngine.playClick();
                       onSetRaceCategory(cat.id);
                     }}
-                    className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                    className={`px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       active
                         ? 'bg-[linear-gradient(135deg,rgba(255,48,24,0.2),rgba(20,24,35,0.9))] border-[#ff5a1f] shadow-[0_0_20px_rgba(255,58,24,0.18)]'
                         : 'bg-white/[0.035] border-white/10 hover:border-white/24'
@@ -403,7 +411,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       <span className="font-display text-sm font-bold text-white">{cat.label}</span>
                       <span className={active ? 'text-[#ff7840]' : 'text-[#8490a8]'}>{cat.icon}</span>
                     </div>
-                    <p className="mt-1 text-xs text-[#9aa6bc]">{cat.desc}</p>
+                    <p className="mt-0.5 text-[11px] text-[#9aa6bc] truncate">{cat.desc}</p>
                   </button>
                 );
               })}
@@ -411,9 +419,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
 
           {/* Starting Tyre & Compound Info Card (Grand Prix & Real Race) */}
-          <div className="space-y-3">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
+              <div className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
                 Tyre Compound
               </div>
               {isRealRace && onSetMandatoryTwoCompoundRule && (
@@ -428,8 +436,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 </label>
               )}
             </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {ALL_TYRE_COMPOUNDS.map((compound) => {
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {SETUP_TYRE_COMPOUNDS.map((compound) => {
                   const info = TYRE_COMPOUNDS[compound];
                   const active = raceConfig.startingTyre === compound;
                   return (
@@ -440,7 +448,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         soundEngine.playClick();
                         onSetStartingTyre(compound);
                       }}
-                      className={`h-11 px-3 rounded-xl border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                      className={`h-9 px-2.5 rounded-xl border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
                         active
                           ? 'bg-white/[0.1] border-[#ff5a1f] text-white shadow-[0_0_16px_rgba(255,58,24,0.18)]'
                           : 'bg-white/[0.035] border-white/10 text-[#a5b0c4] hover:border-white/24'
@@ -448,7 +456,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     >
                       <span className="font-display text-[11px] font-bold truncate">{info.label}</span>
                       <span
-                        className="w-5 h-5 rounded-full font-mono-tech text-[9px] font-bold flex items-center justify-center text-[#0A0B0E] shrink-0"
+                        className="w-4 h-4 rounded-full font-mono-tech text-[8px] font-bold flex items-center justify-center text-[#0A0B0E] shrink-0"
                         style={{ backgroundColor: info.color }}
                       >
                         {info.short}
@@ -461,37 +469,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
               {(() => {
                 const activeSpec = TYRE_COMPOUNDS[raceConfig.startingTyre] ?? TYRE_COMPOUNDS.Medium;
                 return (
-                  <div className="p-3 rounded-xl bg-black/35 border border-white/10 flex flex-wrap items-center justify-between gap-3 text-[11px]">
-                    <div className="space-y-0.5 max-w-md">
-                      <div className="font-bold text-white flex items-center gap-2">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full inline-block"
-                          style={{ backgroundColor: activeSpec.color }}
-                        />
-                        <span>{activeSpec.label}</span>
-                        <span className="font-mono-tech text-[10px] text-[#9aa6bc]">
-                          ({activeSpec.isWetTread ? 'Grooved Wet' : 'Slick'})
-                        </span>
-                      </div>
-                      <div className="text-[#9aa6bc]">{activeSpec.desc}</div>
+                  <div className="px-3 py-1.5 rounded-xl bg-black/35 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div className="font-bold text-white flex items-center gap-2">
+                      <span
+                        className="w-2 h-2 rounded-full inline-block"
+                        style={{ backgroundColor: activeSpec.color }}
+                      />
+                      <span>{activeSpec.label}</span>
+                      <span className="font-mono-tech text-[#9aa6bc] font-normal">
+                        — {activeSpec.desc}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-4 font-mono-tech text-[10px] text-[#cbd5e1]">
-                      <div>
-                        <span className="text-[#64748b]">DRY </span>
-                        {Math.round(activeSpec.gripMult * 100)}%
-                      </div>
-                      <div>
-                        <span className="text-[#64748b]">WET </span>
-                        {Math.round(activeSpec.wetGripMult * 100)}%
-                      </div>
-                      <div>
-                        <span className="text-[#64748b]">OPT </span>
-                        {activeSpec.optTempMin}-{activeSpec.optTempMax}°C
-                      </div>
-                      <div>
-                        <span className="text-[#64748b]">CLIFF </span>
-                        {activeSpec.cliffPct}%
-                      </div>
+                    <div className="flex items-center gap-3 font-mono-tech text-[#cbd5e1]">
+                      <span><span className="text-[#64748b]">DRY </span>{Math.round(activeSpec.gripMult * 100)}%</span>
+                      <span><span className="text-[#64748b]">WET </span>{Math.round(activeSpec.wetGripMult * 100)}%</span>
+                      <span><span className="text-[#64748b]">OPT </span>{activeSpec.optTempMin}-{activeSpec.optTempMax}°C</span>
                     </div>
                   </div>
                 );
@@ -500,17 +492,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           {/* Weather Conditions Selector */}
           {onSetWeather && (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
+                <span className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
                   Weather
                 </span>
                 <span className="font-mono-tech text-[10px] text-[#7eeeff]">
                   {raceConfig.weather ?? 'Clear'}
                 </span>
               </div>
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
-                {([...ALL_WEATHER_MODES, 'Random', 'Dynamic'] as WeatherSelection[]).map((wMode) => {
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                {SETUP_WEATHER_OPTIONS.map((wMode) => {
                   const currentWeather = raceConfig.weather ?? 'Clear';
                   const active = currentWeather === wMode;
                   return (
@@ -521,7 +513,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         soundEngine.playClick();
                         onSetWeather(wMode);
                       }}
-                      className={`h-9 px-2 rounded-lg border text-[10px] font-display font-bold tracking-wide transition-all cursor-pointer truncate ${
+                      className={`h-8 px-2 rounded-lg border text-[10px] font-display font-bold tracking-wide transition-all cursor-pointer truncate ${
                         active
                           ? 'bg-[#22d3ee]/18 border-[#22d3ee] text-white'
                           : 'bg-white/[0.03] border-white/10 text-[#9aa6bc] hover:border-white/25'
@@ -532,51 +524,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   );
                 })}
               </div>
-              {(() => {
-                const sel = raceConfig.weather ?? 'Clear';
-                if (sel === 'Random' || sel === 'Dynamic') {
-                  return (
-                    <div className="px-3 py-1.5 rounded-lg bg-[#0d111a]/80 border border-white/10 text-[10px] font-mono-tech text-[#cbd5e1]">
-                      {sel === 'Dynamic'
-                        ? 'Live evolving weather with rain bands, drying racing line & HUD forecast.'
-                        : 'Randomly selects conditions on race start (Clear to Thunderstorm).'}
-                    </div>
-                  );
-                }
-                const wp = WEATHER_PRESETS[sel];
-                return (
-                  <div className="grid grid-cols-3 gap-2 px-3 py-1.5 rounded-lg bg-[#0d111a]/80 border border-white/10 text-[10px] font-mono-tech">
-                    <div>
-                      <span className="text-[#8e95a3]">RAIN </span>
-                      <span className="text-white">{Math.round(wp.rainIntensity * 100)}%</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8e95a3]">TRACK </span>
-                      <span className="text-white">{wp.trackTempC}°C</span>
-                    </div>
-                    <div>
-                      <span className="text-[#8e95a3]">TYRE </span>
-                      <span className="text-[#7eeeff]">
-                        {wp.targetWetness > 0.65
-                          ? 'Full Wet'
-                          : wp.targetWetness > 0.25
-                            ? 'Intermediate'
-                            : 'Slick (Medium)'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
             </div>
           )}
 
-          {/* Time of Day & Weather Preview */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Time of Day & AI Difficulty */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <div className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-2">
+              <div className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-1.5">
                 Time of Day
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 {TIME_OPTIONS.map((t) => {
                   const active = raceConfig.timeOfDay === t.id;
                   return (
@@ -588,14 +545,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         onSetTimeOfDay(t.id);
                       }}
                       style={{ backgroundImage: active ? t.sky : undefined }}
-                      className={`h-14 px-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                      className={`h-11 px-2 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
                         active
                           ? 'border-[#ff8a3d] text-white shadow-[0_8px_20px_rgba(0,0,0,0.35)]'
                           : 'bg-white/[0.035] border-white/10 text-[#9aa6bc] hover:border-white/24'
                       }`}
                     >
                       <span>{t.icon}</span>
-                      <span className="text-[11px] font-display font-bold">{t.label}</span>
+                      <span className="text-[10px] font-display font-bold">{t.label}</span>
                     </button>
                   );
                 })}
@@ -603,10 +560,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
 
             <div>
-              <div className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-2">
+              <div className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-1.5">
                 AI Difficulty
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {DIFFICULTIES.map((diff) => {
                   const active = raceConfig.difficulty === diff.id;
                   return (
@@ -617,14 +574,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         soundEngine.playClick();
                         onSetDifficulty(diff.id);
                       }}
-                      className={`h-14 px-1.5 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer ${
+                      className={`h-11 px-1.5 rounded-xl border flex flex-col items-center justify-center transition-all cursor-pointer ${
                         active
                           ? 'bg-[#ff3b1f]/20 border-[#ff5a1f] text-white'
                           : 'bg-white/[0.035] border-white/10 text-[#9aa6bc] hover:border-white/24'
                       }`}
                     >
-                      <span className="font-display text-xs font-bold">{diff.label}</span>
-                      <span className="font-mono-tech text-[10px] text-[#b4bfd2]">{diff.pace}</span>
+                      <span className="font-display text-[11px] font-bold">{diff.label}</span>
+                      <span className="font-mono-tech text-[9px] text-[#b4bfd2]">{diff.pace}</span>
                     </button>
                   );
                 })}
@@ -632,25 +589,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
           </div>
 
-          <StatBar
-            label={`AI Intensity — ${activeDiff.label} (${activeDiff.pace} pace)`}
-            value={activeDiff.level}
-            color={activeDiff.level >= 90 ? 'accent' : activeDiff.level >= 70 ? 'gold' : 'cyan'}
-            segments={16}
-          />
-
           {/* Laps & Starting Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
                   Laps
                 </span>
-                <span className="font-mono-tech text-[11px] text-[#7eeeff]">
+                <span className="font-mono-tech text-[10px] text-[#7eeeff]">
                   {(selectedTrack.lengthKm * raceConfig.laps).toFixed(1)} km
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {LAP_OPTIONS.map((lapCount) => {
                   const active = raceConfig.laps === lapCount;
                   return (
@@ -661,7 +611,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         soundEngine.playClick();
                         onSetLaps(lapCount);
                       }}
-                      className={`h-10 rounded-xl border font-mono-tech text-xs font-bold transition-all cursor-pointer ${
+                      className={`h-9 rounded-xl border font-mono-tech text-xs font-bold transition-all cursor-pointer ${
                         active
                           ? 'bg-[#ff3b1f]/22 border-[#ff5a1f] text-white'
                           : 'bg-white/[0.035] border-white/10 text-[#9aa6bc] hover:border-white/24'
@@ -675,15 +625,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
                   Grid Size
                 </span>
-                <span className="font-mono-tech text-[11px] text-[#ffaa6b]">
+                <span className="font-mono-tech text-[10px] text-[#ffaa6b]">
                   {1 + raceConfig.aiCount} cars
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {[1, 3, 5, 7].map((count) => {
                   const active = raceConfig.aiCount === count;
                   return (
@@ -694,7 +644,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         soundEngine.playClick();
                         onSetAiCount(count);
                       }}
-                      className={`h-10 rounded-xl border font-mono-tech text-xs font-bold transition-all cursor-pointer ${
+                      className={`h-9 rounded-xl border font-mono-tech text-xs font-bold transition-all cursor-pointer ${
                         active
                           ? 'bg-white border-white text-[#080a0f]'
                           : 'bg-white/[0.035] border-white/10 text-[#9aa6bc] hover:border-white/24'
@@ -709,9 +659,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
 
           {/* Start Race Footer */}
-          <div className="pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="pt-2.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-xs font-mono-tech text-[#aab5c9]">
-              Starting P{1 + raceConfig.aiCount} · {raceConfig.raceCategory} · {activeTime.label}
+              Starting P{1 + raceConfig.aiCount} · {raceConfig.raceCategory} · {activeTime.label} · {activeDiff.label}
             </span>
             <Button
               variant="cta"
@@ -719,72 +669,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
               pulse
               leftIcon={<Play className="w-4 h-4 fill-current" />}
               onClick={onStartRace}
-              className="px-8"
+              className="px-7"
             >
               Start Race
             </Button>
           </div>
         </Panel>
 
-        {/* Right: Active Vehicle & Circuit Preview */}
-        <div className="lg:col-span-5 space-y-4 iv-anim-right">
-          <Panel accent="gold" className="p-5">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
-                Selected Car
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onNavigate('garage');
-                }}
-                className="flex items-center gap-1.5 text-xs font-display font-bold text-[#ffaa6b] hover:text-white transition-colors cursor-pointer"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                <span>Garage</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h3 className="font-hero italic font-black text-xl text-white">
-                  {selectedCar.name}
-                </h3>
-                <div className="text-xs text-[#8d99b0] mt-0.5">
-                  {selectedCar.team} · {selectedCar.chassis}
-                </div>
-              </div>
-              <div
-                className="w-11 h-11 rounded-xl flex items-center justify-center font-hero italic font-black text-base border border-white/20 text-white shadow-lg"
-                style={{ backgroundColor: selectedCar.livery.primary }}
-              >
-                {selectedCar.number}
-              </div>
-            </div>
-
-            <div className="mt-4 pt-3.5 border-t border-white/10 grid grid-cols-3 gap-2.5">
-              <div className="p-2.5 rounded-lg bg-white/[0.04] border border-white/8">
-                <div className="text-[10px] text-[#7f8ba3] uppercase">Top Speed</div>
-                <div className="font-mono-tech text-sm font-bold text-white mt-0.5">
-                  {effectiveSpecs.maxSpeedKmh}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-white/[0.04] border border-white/8">
-                <div className="text-[10px] text-[#7f8ba3] uppercase">0–100</div>
-                <div className="font-mono-tech text-sm font-bold text-[#7eeeff] mt-0.5">
-                  {effectiveSpecs.zeroToHundredSec} s
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-white/[0.04] border border-white/8">
-                <div className="text-[10px] text-[#7f8ba3] uppercase">Output</div>
-                <div className="font-mono-tech text-sm font-bold text-[#f5b942] mt-0.5">
-                  {effectiveSpecs.horsepower} HP
-                </div>
-              </div>
-            </div>
-          </Panel>
+        {/* Right: Selected Circuit Preview */}
+        <div className="lg:order-2 lg:col-span-5 space-y-4 iv-anim-right">
 
           <Panel accent="cyan" className="p-5 overflow-hidden">
             <div className="flex items-center justify-between mb-3">
