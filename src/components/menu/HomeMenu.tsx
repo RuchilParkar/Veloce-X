@@ -116,12 +116,21 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
               {driverName} · Lv {driverLevel}
             </span>
           </div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[var(--sp-ink)]">
-            Indus Velocity
-          </h1>
-          <p className="text-xs text-[var(--sp-ink-muted)] mt-0.5">
-            #{selectedCar.number} {selectedCar.name} · {selectedCar.specs.maxSpeedKmh} km/h
-          </p>
+          <div className="flex items-center gap-3 mt-2">
+            <img
+              src="/logo.jpg"
+              alt="Indus Velocity"
+              className="w-12 h-12 rounded-xl object-cover border border-white/15 shrink-0 shadow-md"
+            />
+            <div className="min-w-0">
+              <h1 className="text-2xl font-semibold tracking-tight text-[var(--sp-ink)] leading-tight">
+                Indus Velocity
+              </h1>
+              <p className="text-xs text-[var(--sp-ink-muted)] mt-0.5 truncate">
+                #{selectedCar.number} {selectedCar.name} · {selectedCar.specs.maxSpeedKmh} km/h
+              </p>
+            </div>
+          </div>
         </GlassWindow>
 
         {/* Floating Main Navigation Glass Window */}
@@ -203,13 +212,20 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
           className="pointer-events-auto w-[330px] xl:w-[365px] p-5 xl:p-6 shrink-0"
         >
           <div className="mb-5 px-1">
-            <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <Pill tone="accent">Season 2026</Pill>
               <span className="text-xs font-medium text-[var(--sp-ink-muted)]">
                 {selectedCar.team}
               </span>
             </div>
-            <h1 className="text-4xl xl:text-[42px] font-semibold tracking-tight leading-tight text-[var(--sp-ink)]">
+            <div className="mb-3 rounded-2xl overflow-hidden border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.45)] bg-black/40">
+              <img
+                src="/logo.jpg"
+                alt="Indus Velocity"
+                className="w-full h-36 object-cover object-center"
+              />
+            </div>
+            <h1 className="text-3xl xl:text-[34px] font-semibold tracking-tight leading-tight text-[var(--sp-ink)]">
               Indus Velocity
             </h1>
             <p className="text-sm text-[var(--sp-ink-muted)] mt-1">

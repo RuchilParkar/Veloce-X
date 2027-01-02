@@ -114,9 +114,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           onMouseEnter={() => soundEngine.playHover()}
           className="spatial-glass spatial-interactive flex items-center gap-3 min-h-[44px] px-4 rounded-full text-left cursor-pointer min-w-0"
         >
-          <span
-            className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_12px_var(--sp-accent-glow)]"
-            style={{ backgroundColor: 'var(--sp-accent)' }}
+          <img
+            src="/logo.jpg"
+            alt=""
+            className="w-7 h-7 rounded-full object-cover border border-white/20 shrink-0"
             aria-hidden="true"
           />
           <span
