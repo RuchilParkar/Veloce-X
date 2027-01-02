@@ -697,6 +697,7 @@ function createDetailedCockpitWheel(
   const steeringWheelGroup = new THREE.Group();
   steeringWheelGroup.position.set(wheelOffset[0], wheelOffset[1], wheelOffset[2]);
   steeringWheelGroup.rotation.x = -0.24;
+  steeringWheelGroup.scale.setScalar(1.18);
   steeringWheelGroup.userData.noMerge = true;
 
   const wheelTurnPivot = new THREE.Group();
@@ -850,29 +851,46 @@ function createDetailedCockpitWheel(
     thumb.rotation.z = side * -0.35;
     handGroup.add(thumb);
 
-    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.085, 8), cuffMat);
-    wrist.rotation.x = Math.PI / 2 - 0.15;
-    wrist.position.set(side * 0.02, -0.042, 0.055);
+    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.032, 0.19, 10), cuffMat);
+    wrist.rotation.x = Math.PI / 2 - 0.18;
+    wrist.position.set(side * 0.024, -0.075, 0.09);
     handGroup.add(wrist);
 
     wheelTurnPivot.add(handGroup);
   });
 
-  // 3 metallic rotary dials with dark bezels & indicator ticks along the lower face
-  const dialColors = [0xe10600, 0xfacc15, 0x38bdf8];
+  // 6 metallic rotary dials with dark bezels along the lower face (3 upper + 3 lower)
+  const dialColors = [0x38bdf8, 0xfacc15, 0x22c55e];
   const dialBezelMat = new THREE.MeshStandardMaterial({ color: 0x0f131a, metalness: 0.8, roughness: 0.3 });
-  [-0.044, 0, 0.044].forEach((dx, idx) => {
-    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12), dialBezelMat);
+  [-0.042, 0, 0.042].forEach((dx, idx) => {
+    const r = idx === 1 ? 0.0145 : 0.0125;
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.0025, r + 0.0025, 0.008, 12), dialBezelMat);
     bezel.rotation.x = Math.PI / 2;
-    bezel.position.set(dx, -0.042, 0.011);
+    bezel.position.set(dx, -0.034, 0.011);
     wheelTurnPivot.add(bezel);
 
     const dial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0095, 0.0095, 0.012, 12),
+      new THREE.CylinderGeometry(r, r, 0.012, 12),
       new THREE.MeshStandardMaterial({ color: dialColors[idx], metalness: 0.65, roughness: 0.25 })
     );
     dial.rotation.x = Math.PI / 2;
-    dial.position.set(dx, -0.042, 0.014);
+    dial.position.set(dx, -0.034, 0.014);
+    wheelTurnPivot.add(dial);
+  });
+
+  const lowerDialColors = [0x64748b, 0xa855f7, 0xfacc15];
+  [-0.036, 0, 0.036].forEach((dx, idx) => {
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 12), dialBezelMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.set(dx, -0.056, 0.011);
+    wheelTurnPivot.add(bezel);
+
+    const dial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0085, 0.0085, 0.012, 12),
+      new THREE.MeshStandardMaterial({ color: lowerDialColors[idx], metalness: 0.65, roughness: 0.25 })
+    );
+    dial.rotation.x = Math.PI / 2;
+    dial.position.set(dx, -0.056, 0.014);
     wheelTurnPivot.add(dial);
   });
 

@@ -56,7 +56,7 @@ function describeArc(cx: number, cy: number, r: number, startDeg: number, endDeg
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
-const OUTER_R = 94;
+const OUTER_R = 98;
 const OUTER_ARC_PATH = describeArc(120, 120, OUTER_R, START_DEG, END_DEG);
 const OUTER_ARC_LEN = (SWEEP_DEG / 360) * 2 * Math.PI * OUTER_R;
 
@@ -235,7 +235,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
           d={OUTER_ARC_PATH}
           fill="none"
           stroke="#13233a"
-          strokeWidth="18"
+          strokeWidth="14"
           strokeLinecap="butt"
         />
         {/* Outer Speed Active Fill */}
@@ -244,7 +244,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
           d={OUTER_ARC_PATH}
           fill="none"
           stroke="url(#speedo-arc-grad)"
-          strokeWidth="18"
+          strokeWidth="14"
           strokeLinecap="butt"
           strokeDasharray={OUTER_ARC_LEN}
           strokeDashoffset={OUTER_ARC_LEN}
@@ -253,7 +253,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
         {/* Scale Ticks */}
         {ticks.map((val, idx) => {
           const angle = START_DEG + (idx / (ticks.length - 1)) * SWEEP_DEG;
-          const pos = polarToCartesian(120, 120, OUTER_R - 20, angle);
+          const pos = polarToCartesian(120, 120, OUTER_R - 18, angle);
           return (
             <text
               key={val}
@@ -262,7 +262,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
               textAnchor="middle"
               dominantBaseline="central"
               fill="#cbd5e1"
-              fontSize="10"
+              fontSize="9"
               fontWeight="700"
               className="tabular-nums"
             >
@@ -276,13 +276,13 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
       <div className="relative z-10 flex flex-col items-center justify-center text-center mt-2">
         <div
           ref={primarySpeedRef}
-          className="text-[36px] sm:text-[40px] font-bold text-white tabular-nums leading-none tracking-tight"
+          className="text-[28px] sm:text-[31px] font-bold text-white tabular-nums leading-none tracking-tight"
         >
           0
         </div>
         <div
           ref={primaryUnitRef}
-          className="text-[9px] font-semibold tracking-wider text-[#94a3b8] mt-0.5"
+          className="text-[8px] font-semibold tracking-wider text-[#94a3b8] mt-0.5"
         >
           {speedUnit === 'mph' ? 'MPH' : 'KM/H'}
         </div>
@@ -290,14 +290,14 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
         {/* Boxed Gear Badge */}
         <div
           ref={gearNumRef}
-          className="mt-1.5 min-w-[30px] px-2 py-0.5 rounded bg-white/10 border border-white/25 text-[18px] font-extrabold text-white tabular-nums leading-tight"
+          className="mt-1 min-w-[26px] px-2 py-0.5 rounded bg-white/10 border border-white/25 text-[15px] font-extrabold text-white tabular-nums leading-tight"
         >
           N
         </div>
 
         <div
           ref={rpmNumRef}
-          className="mt-1 text-[10px] font-mono-tech font-semibold text-[#cbd5e1] tabular-nums leading-none"
+          className="mt-1 text-[9px] font-mono-tech font-semibold text-[#cbd5e1] tabular-nums leading-none"
         >
           RPM: 0
         </div>

@@ -4393,7 +4393,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (mode === 'Cockpit') {
         playerState.rig.group.updateMatrixWorld(true);
         const bodyMatWorld = playerState.rig.bodyPivot.matrixWorld;
-        const eyeSpec = playerCar.design.cockpit?.eyeOffset ?? [0, 0.94, 0.14];
+        const eyeSpec = playerCar.design.cockpit?.eyeOffset ?? [0, 0.96, 0.06];
         const headMotionSetting = settingsRef.current.headMotion ?? 'Normal';
         const hmMult = headMotionSetting === 'Off' ? 0 : headMotionSetting === 'Low' ? 0.45 : 1.0;
 
@@ -4445,7 +4445,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const lookDist = 18;
         _cockpitLookLocal.set(
           _cockpitEyeLocal.x - Math.sin(cockpitLookYaw) * lookDist,
-          _cockpitEyeLocal.y - 1.35,
+          _cockpitEyeLocal.y - 0.55,
           _cockpitEyeLocal.z - Math.cos(cockpitLookYaw) * lookDist
         );
         _cockpitUpLocal.set(Math.sin(cockpitHeadRoll), Math.cos(cockpitHeadRoll), 0).normalize();
